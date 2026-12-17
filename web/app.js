@@ -61,6 +61,77 @@ const openIssues = () => activeIssues().filter((s) => s.state !== "已销号");
 const estimates = () => activeIssues().filter((s) => s.volume?.volume != null);
 const total = (arr) => Number(arr.reduce((sum, s) => sum + (s.volume?.volume || 0), 0).toFixed(4));
 const pic = (id, w = 1600) => "/api/img/" + id + "?size=" + w;
+// 与 app/detect.py 的 WASTE_CLASSES / CATEGORY_COLORS 保持一致：一种垃圾一种颜色、各自独立 bbox。
+const WASTE_CLASSES = [
+  "塑料包装",
+  "袋装混合堆",
+  "建筑碎料",
+  "金属废物",
+  "大件废物",
+  "疑似容器",
+  "未知固废",
+];
+const CATEGORY_COLORS = {
+  塑料包装: "#FF5D5D",
+  袋装混合堆: "#FF9F1C",
+  建筑碎料: "#FFD43B",
+  金属废物: "#4DABF7",
+  大件废物: "#B197FC",
+  疑似容器: "#2EE6A6",
+  未知固废: "#F783AC",
+};
+const FALLBACK_COLORS = [
+  "#FF5D5D",
+  "#FF9F1C",
+  "#FFD43B",
+  "#4DABF7",
+  "#B197FC",
+  "#2EE6A6",
+  "#F783AC",
+  "#63E6BE",
+  "#FFA8A8",
+  "#A5D8FF",
+];
+const WASTE_ALIASES = [
+  ["塑料", "塑料包装"],
+  ["包装", "塑料包装"],
+  ["袋装", "袋装混合堆"],
+  ["编织袋", "袋装混合堆"],
+  ["混合堆", "袋装混合堆"],
+  ["建筑", "建筑碎料"],
+  ["砖", "建筑碎料"],
+  ["混凝土", "建筑碎料"],
+  ["渣土", "建筑碎料"],
+  ["金属", "金属废物"],
+  ["铁", "金属废物"],
+  ["大件", "大件废物"],
+  ["轮胎", "大件废物"],
+  ["家具", "大件废物"],
+  ["家电", "大件废物"],
+  ["容器", "疑似容器"],
+  ["桶", "疑似容器"],
+  ["罐", "疑似容器"],
+  ["未知", "未知固废"],
+  ["其他", "未知固废"],
+  ["其它", "未知固废"],
+  ["疑似固废", "未知固废"],
+];
+function labelColor(label) {
+  const text = String(label ?? "").trim();
+  for (const name of WASTE_CLASSES) if (text.includes(name)) return CATEGORY_COLORS[name];
+  for (const [keyword, name] of WASTE_ALIASES)
+    if (text.includes(keyword)) return CATEGORY_COLORS[name];
+  let h = 2166136261;
+  for (const ch of text) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
+}
+const boxVars = (label) => {
+  const c = labelColor(label);
+  return `--bc:${c};--bg:${c}22`;
+};
 const where = (s) => (s.point ? s.point.xyz.map((n) => Number(n.toFixed(3))).join(", ") : "待定位");
 const short = (p) => p.split("/").pop();
 const clickable = (attr, fn) =>
@@ -416,10 +487,19 @@ function imageMarkup() {
           .filter((b) => b.state !== "已排除")
           .map((b) => {
             const [x, y, r, q] = b.bbox;
-            return `<button data-box="${b.id}" class="bbox ${b.issue ? "ok" : ""} ${bid === b.id ? "chosen" : ""}" style="left:${(100 * x) / im.w}%;top:${(100 * y) / im.h}%;width:${(100 * (r - x)) / im.w}%;height:${(100 * (q - y)) / im.h}%"><span>${b.issue ? issueID(b.issue) : "#" + b.id} ${esc(b.label)}</span></button>`;
+            return `<button data-box="${b.id}" class="bbox ${b.issue ? "ok" : ""} ${bid === b.id ? "chosen" : ""}" style="left:${(100 * x) / im.w}%;top:${(100 * y) / im.h}%;width:${(100 * (r - x)) / im.w}%;height:${(100 * (q - y)) / im.h}%;${boxVars(b.label)}" title="${esc(b.label)}"><span>${b.issue ? issueID(b.issue) : "#" + b.id} ${esc(b.label)}</span></button>`;
           })
           .join("")
   }</div>`;
+}
+function bboxLegend() {
+  const labels = [
+    ...new Set(currentBoxes().filter((b) => b.state !== "已排除").map((b) => b.label)),
+  ];
+  if (!labels.length) return "";
+  return `<div class="bboxLegend"><span>类别图例</span>${labels
+    .map((t) => `<b><i style="background:${labelColor(t)}"></i>${esc(t)}</b>`)
+    .join("")}<small>每种垃圾使用独立检测框与颜色</small></div>`;
 }
 function showPhoto() {
   const im = photo(),
@@ -428,6 +508,7 @@ function showPhoto() {
   $("#photo").innerHTML = `<div class="ch"><h3>${ic("scan-line")}影像核查</h3>
  <div class="row"><button class="textBtn" id="raw">${ic(raw ? "eye" : "eye-off")}${raw ? "看标注" : "看原图"}</button>${btn("full", "maximize", "", "square")}</div></div>
  <div class="photowrap">${imageMarkup()}</div>
+ ${im ? bboxLegend() : ""}
  ${
    im
      ? `<div class="prow"><b title="${esc(im.path)}">${esc(short(im.path))}</b><small>${photos().indexOf(im) + 1} / ${photos().length}　${im.w} × ${im.h}</small></div>
@@ -489,7 +570,7 @@ function recognition() {
      .map(
        (
          b,
-       ) => `<div class="boxrow ${bid === b.id ? "sel" : ""}"><div class="between"><b>#${b.id}　${esc(b.label)}</b>${chip(b.state)}</div><p class="help">${esc(b.source)}　${esc(b.reason)}</p>
+       ) => `<div class="boxrow ${bid === b.id ? "sel" : ""}"><div class="between"><b><i class="catDot" style="background:${labelColor(b.label)}"></i>#${b.id}　${esc(b.label)}</b>${chip(b.state)}</div><p class="help">${esc(b.source)}　${esc(b.reason)}</p>
  <div class="row"><button data-r="${b.id}">复核</button><button data-d="${b.id}">修框</button>
  ${b.issue ? `<button data-p="${b.id}">射线投影</button>` : ""}</div></div>`,
      )
@@ -560,7 +641,7 @@ function detectMenu() {
       " 次，不含失败重试。";
     $("#modeHelp").textContent =
       mode === "qwen"
-        ? "上传前会移除 EXIF；全图模式会发送选中影像的压缩图。允许启用切片模式，命中已有缓存时跳过请求。"
+        ? "上传前会移除 EXIF；全图模式会发送选中影像的压缩图。千问按垃圾类别分别输出独立 bbox，不同类别用不同颜色标注。允许启用切片模式，命中已有缓存时跳过请求。"
         : mode === "color"
           ? "本地算法仅找出明显红、橙、蓝等高饱和色区，不能判定垃圾类别。灰白或被遮挡的目标可能遗漏。千问密钥可在项目 .env 中配置。"
           : "仅加载可信的本地权重。请先安装可选依赖。";
@@ -647,7 +728,8 @@ function reviewMenu(b, rectangle) {
   dialog(
     "人工复核",
     `<p class="help">原图像素　${esc(coords.join(", "))}</p>
- ${field("目标类别", "label", b?.label || "疑似固废")}
+ <label>目标类别<input id="label" value="${esc(b?.label || "疑似固废")}" list="wasteClasses"></label>
+ <datalist id="wasteClasses">${WASTE_CLASSES.map((t) => `<option value="${t}"></option>`).join("")}</datalist>
  <label>复核结论<select id="reviewAction"><option>确认</option><option>待查</option><option>排除</option></select></label>
  <label id="linkRow">同一堆体归入同一问题<select id="bind"><option value="">新建一个问题</option>${options}</select></label>
  ${field("依据或修订原因", "note", "", "如，另一视角确认与 W-001 相同")}

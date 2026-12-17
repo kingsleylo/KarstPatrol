@@ -24,7 +24,15 @@ from app.store import DATA, ROOT, WORK, OUT, uid, connect, get
 from app.server import api
 from app.ingest import parse_map
 from app.geometry import measure, points
-from app.detect import qwen_tile, tiles, merge
+from app.detect import (
+    qwen_tile,
+    tiles,
+    merge,
+    PROMPT,
+    WASTE_CLASSES,
+    normalize_label,
+    label_color,
+)
 from tools.convert_at import convert
 from tools.evaluate import evaluate
 
@@ -101,8 +109,57 @@ class Project(unittest.TestCase):
             ret = qwen_tile(Image.new("RGB", (400, 300)), (40, 50), c)
         self.assertEqual(seen, [(400, 300)])
         self.assertEqual(ret["objects"][0]["bbox"], [40, 50, 440, 350])
+        self.assertEqual(ret["objects"][0]["label"], "塑料包装")
         self.assertEqual(len(merge(ret["objects"] * 2)), 1)
         self.assertEqual(tiles(1999, 1999)[-1][-2:], (1999, 1999))
+
+    def test_qwen_one_box_per_waste_class(self):
+        def handler(req):
+            content = {
+                "readable": True,
+                "objects": [
+                    {"label": "塑料包装", "bbox_2d": [10, 10, 300, 300], "evidence": "塑料袋"},
+                    {"label": "建筑碎料", "bbox_2d": [10, 10, 300, 300], "evidence": "碎砖"},
+                    {"label": "玻璃瓶", "bbox_2d": [10, 10, 300, 300], "evidence": "无法归类"},
+                    {
+                        "label": "金属废物",
+                        "bbox_2d": [[400, 10, 600, 200], [700, 10, 900, 200]],
+                        "evidence": "废铁皮",
+                    },
+                ],
+            }
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": json.dumps(content)}}]}
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+            ret = qwen_tile(Image.new("RGB", (400, 300)), (0, 0), c)
+        labels = [t["label"] for t in ret["objects"]]
+        self.assertEqual(labels, ["塑料包装", "建筑碎料", "未知固废", "金属废物", "金属废物"])
+        kept = merge(ret["objects"])
+        self.assertEqual(len(kept), 5)
+        self.assertEqual(sum(t["label"] == "金属废物" for t in kept), 2)
+        self.assertEqual(len(merge(kept + [dict(kept[0])])), 5)
+        self.assertEqual(len({label_color(c) for c in WASTE_CLASSES}), len(WASTE_CLASSES))
+        for c in WASTE_CLASSES:
+            self.assertIn(c, PROMPT)
+        self.assertIn("独立的 bbox_2d", PROMPT)
+        self.assertEqual(normalize_label("塑料瓶/包装"), "塑料包装")
+        self.assertEqual(normalize_label("编织袋混合堆"), "袋装混合堆")
+        self.assertEqual(normalize_label("疑似固废"), "未知固废")
+
+    def test_annotated_colors_follow_waste_class(self):
+        from PIL import ImageColor
+        from app.report import annotated
+
+        row = next(i for i in self.data["images"] if i["id"] == self.im["id"])
+        boxes = [
+            dict(id=101, image=row["id"], label="塑料包装", bbox=[10, 10, 120, 100], state="待复核", issue=None),
+            dict(id=102, image=row["id"], label="金属废物", bbox=[140, 10, 260, 100], state="待复核", issue=None),
+        ]
+        pic = annotated(row, boxes)
+        self.assertEqual(pic.getpixel((10, 50))[:3], ImageColor.getrgb("#FF5D5D"))
+        self.assertEqual(pic.getpixel((140, 50))[:3], ImageColor.getrgb("#4DABF7"))
 
     def test_color_job_dedup(self):
         for i in range(2):

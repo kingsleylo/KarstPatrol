@@ -590,8 +590,8 @@ p {
   user-select: none;
 }
 .bbox {
-  background: #f6b43511;
-  border: 2px solid #ffbb37;
+  background: var(--bg, #f6b43511);
+  border: 2px dashed var(--bc, #ffbb37);
   position: absolute;
   min-height: 0;
   border-radius: 2px;
@@ -599,31 +599,72 @@ p {
   box-shadow: 0 0 0 1px #13251b4a;
 }
 .bbox.ok {
-  border-color: #6df9cf;
+  border-style: solid;
+  border-color: var(--bc, #6df9cf);
+  box-shadow: 0 0 0 1px #13251b4a, inset 0 0 0 1px #ffffff66;
 }
 .bbox.chosen {
   outline: 1px solid #ffffffe0;
   z-index: 1;
 }
 .bbox:hover {
-  background: #ffc84928;
+  background: var(--bg, #ffc84928);
+  filter: brightness(1.25);
 }
 .bbox span {
   position: absolute;
   bottom: 100%;
   left: -2px;
-  background: #ffbb37;
+  background: var(--bc, #ffbb37);
   max-width: 180px;
   text-overflow: ellipsis;
   overflow: hidden;
   padding: 3px 6px;
-  color: #332c15;
+  color: #101b18;
   border-radius: 3px 3px 0 0;
   font-size: 11px;
+  font-weight: 600;
 }
 .bbox.ok span {
-  background: #6df9cf;
-  color: #14463d;
+  background: var(--bc, #6df9cf);
+  color: #101b18;
+}
+.bboxLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 13px;
+  padding: 7px 17px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.bboxLegend > span,
+.bboxLegend small {
+  color: var(--muted);
+}
+.bboxLegend b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.bboxLegend i,
+.catDot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+  box-shadow: 0 0 0 1px #0002;
+}
+.bboxLegend small {
+  margin-left: auto;
+}
+.catDot {
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 .prow {
   padding: 11px 17px 8px;

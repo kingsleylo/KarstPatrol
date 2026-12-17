@@ -1,4 +1,5 @@
 from io import BytesIO
+from functools import lru_cache
 from pathlib import Path
 import re
 
@@ -11,7 +12,8 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
 from reportlab.lib.colors import HexColor
-from PIL import ImageDraw
+from PIL import ImageDraw, ImageFont
+from .detect import label_color
 from .ingest import open_img
 from .store import connect, rows, ROOT, dump
 
@@ -31,23 +33,49 @@ for f in [
             pass
 
 
+@lru_cache(12)
+def label_font(size):
+    for f in [
+        ROOT / "fonts" / "cn.ttf",
+        Path("C:/Windows/Fonts/simhei.ttf"),
+        Path("C:/Windows/Fonts/msyh.ttc"),
+    ]:
+        if f.is_file():
+            try:
+                return ImageFont.truetype(str(f), size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
 def annotated(im, boxes):
     pic = open_img(im)
     pen = ImageDraw.Draw(pic)
     w = max(2, max(pic.size) // 350)
+    font = label_font(max(14, w * 3))
     for b in boxes:
         if b["image"] == im["id"] and b["state"] != "已排除":
             xy = b["bbox"]
-            color = "#FFAD24" if not b["issue"] else "#00ECBD"
+            color = label_color(b["label"])
             pen.rectangle(xy, outline=color, width=w)
-            pen.text(
-                (xy[0] + w, xy[1] + w),
-                f"#{b['id']}",
-                font_size=max(14, w * 3),
-                fill=color,
-                stroke_width=1,
-                stroke_fill="black",
-            )
+            try:
+                pen.text(
+                    (xy[0] + w, xy[1] + w),
+                    f"#{b['id']} {b['label']}",
+                    font=font,
+                    fill=color,
+                    stroke_width=2,
+                    stroke_fill="black",
+                )
+            except Exception:
+                pen.text(
+                    (xy[0] + w, xy[1] + w),
+                    f"#{b['id']}",
+                    font=font,
+                    fill=color,
+                    stroke_width=2,
+                    stroke_fill="black",
+                )
     return pic
 
 
